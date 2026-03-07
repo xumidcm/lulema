@@ -1,15 +1,14 @@
 package com.example.myjizhang
 
-import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,8 +36,6 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -59,16 +56,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.myjizhang.ui.theme.MyJizhangTheme
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -92,7 +93,9 @@ private enum class HomeTab {
     Home,
     Flights,
     Reflections,
-    Stats
+    Stats,
+    Ai,
+    Settings
 }
 
 private sealed class Screen {
@@ -100,6 +103,8 @@ private sealed class Screen {
     data object FlightList : Screen()
     data object ReflectionList : Screen()
     data object Stats : Screen()
+    data object Ai : Screen()
+    data object Settings : Screen()
     data class FlightEdit(val id: Long?) : Screen()
     data class ReflectionEdit(
         val id: Long?,
@@ -108,36 +113,28 @@ private sealed class Screen {
     ) : Screen()
 }
 
-private data class FlightRecord(
-    val id: Long,
-    val durationMinutes: Int,
-    val dateTimeMillis: Long,
-    val attribute: String,
-    val note: String
-)
-
-private data class ReflectionEntry(
-    val id: Long,
-    val content: String,
-    val moodTags: List<String>,
-    val relatedFlightId: Long?,
-    val createdAtMillis: Long
-)
-
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
 private fun AppRoot() {
     val context = LocalContext.current
     val storage = remember { LocalStorage(context) }
+    val aiClient = remember { AiClient() }
+    val backdrop = rememberLayerBackdrop()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var flights by remember { mutableStateOf<List<FlightRecord>>(emptyList()) }
     var reflections by remember { mutableStateOf<List<ReflectionEntry>>(emptyList()) }
+    var aiSettings by remember { mutableStateOf(storage.loadAiSettings()) }
+    var aiMessages by remember { mutableStateOf<List<AiChatMessage>>(emptyList()) }
+    var aiIsSending by remember { mutableStateOf(false) }
+    var aiIsTesting by remember { mutableStateOf(false) }
+    var lastGreetingFingerprint by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(HomeTab.Home) }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    val aiSnapshot = remember(flights, reflections) { buildAiContextSnapshot(flights, reflections) }
 
     val refreshState = rememberPullRefreshState(
         refreshing = isRefreshing,
@@ -153,77 +150,142 @@ private fun AppRoot() {
 
     LaunchedEffect(Unit) {
         reloadData(storage, onData = { flights = it.first; reflections = it.second }, onLoading = { isLoading = it })
+        aiSettings = storage.loadAiSettings()
     }
 
-    val showBottomBar = screen is Screen.Home || screen is Screen.FlightList || screen is Screen.ReflectionList || screen is Screen.Stats
+    val showBottomBar = screen is Screen.Home ||
+        screen is Screen.FlightList ||
+        screen is Screen.ReflectionList ||
+        screen is Screen.Stats ||
+        screen is Screen.Ai ||
+        screen is Screen.Settings
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = tab == HomeTab.Home,
-                        onClick = {
-                            tab = HomeTab.Home
-                            screen = Screen.Home
-                        },
-                        icon = { Text("🏠") },
-                        label = { Text("首页") }
-                    )
-                    NavigationBarItem(
-                        selected = tab == HomeTab.Flights,
-                        onClick = {
-                            tab = HomeTab.Flights
-                            screen = Screen.FlightList
-                        },
-                        icon = { Text("📝") },
-                        label = { Text("起飞") }
-                    )
-                    NavigationBarItem(
-                        selected = tab == HomeTab.Reflections,
-                        onClick = {
-                            tab = HomeTab.Reflections
-                            screen = Screen.ReflectionList
-                        },
-                        icon = { Text("💬") },
-                        label = { Text("感悟") }
-                    )
-                    NavigationBarItem(
-                        selected = tab == HomeTab.Stats,
-                        onClick = {
-                            tab = HomeTab.Stats
-                            screen = Screen.Stats
-                        },
-                        icon = { Text("📊") },
-                        label = { Text("统计") }
+    fun switchTab(nextTab: HomeTab) {
+        tab = nextTab
+        screen = when (nextTab) {
+            HomeTab.Home -> Screen.Home
+            HomeTab.Flights -> Screen.FlightList
+            HomeTab.Reflections -> Screen.ReflectionList
+            HomeTab.Stats -> Screen.Stats
+            HomeTab.Ai -> Screen.Ai
+            HomeTab.Settings -> Screen.Settings
+        }
+    }
+
+    fun ensureAiGreeting() {
+        if (!aiSettings.isComplete() || aiIsSending) return
+        val hasUserMessages = aiMessages.any { it.role == AiChatRole.USER }
+        val needsGreeting = aiMessages.isEmpty() || (!hasUserMessages && lastGreetingFingerprint != aiSnapshot.fingerprint)
+        if (!needsGreeting) return
+
+        val localGreeting = AiChatMessage(
+            role = AiChatRole.ASSISTANT,
+            content = buildLocalGreeting(aiSnapshot)
+        )
+        aiMessages = listOf(localGreeting)
+        lastGreetingFingerprint = aiSnapshot.fingerprint
+
+        scope.launch {
+            aiIsSending = true
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    aiClient.send(
+                        settings = aiSettings,
+                        messages = emptyList(),
+                        snapshot = aiSnapshot,
+                        greetingMode = true
                     )
                 }
             }
+            result.onSuccess { response ->
+                aiMessages = listOf(
+                    AiChatMessage(
+                        role = AiChatRole.ASSISTANT,
+                        content = response.text,
+                        reasoningSummary = response.reasoningSummary
+                    )
+                )
+            }
+            result.onFailure {
+                aiMessages = listOf(localGreeting)
+            }
+            result.exceptionOrNull()?.message?.let {
+                snackbarHostState.showSnackbar(it)
+            }
+            aiIsSending = false
         }
-    ) { innerPadding ->
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .pullRefresh(refreshState)
-        ) {
-            when (val current = screen) {
+                .layerBackdrop(backdrop)
+                .background(
+                    brush = Brush.verticalGradient(
+                        listOf(Color(0xFFF8FAFF), Color(0xFFEFF4FF), Color(0xFFF7F2FF))
+                    )
+                )
+        )
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (showBottomBar) {
+                    AppGlassBottomBar(
+                        destinations = listOf(
+                            AppBottomDestination("🏠", "首页"),
+                            AppBottomDestination("📝", "起飞"),
+                            AppBottomDestination("💬", "感悟"),
+                            AppBottomDestination("📊", "统计"),
+                            AppBottomDestination("🫶", "AI"),
+                            AppBottomDestination("⚙️", "设置")
+                        ),
+                        selectedIndex = when (tab) {
+                            HomeTab.Home -> 0
+                            HomeTab.Flights -> 1
+                            HomeTab.Reflections -> 2
+                            HomeTab.Stats -> 3
+                            HomeTab.Ai -> 4
+                            HomeTab.Settings -> 5
+                        },
+                        onSelected = {
+                            switchTab(
+                                when (it) {
+                                    0 -> HomeTab.Home
+                                    1 -> HomeTab.Flights
+                                    2 -> HomeTab.Reflections
+                                    3 -> HomeTab.Stats
+                                    4 -> HomeTab.Ai
+                                    else -> HomeTab.Settings
+                                }
+                            )
+                        },
+                        backdrop = backdrop
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .pullRefresh(refreshState)
+            ) {
+                when (val current = screen) {
                 is Screen.Home -> HomeScreen(
                     flights = flights,
                     reflections = reflections,
                     onAddFlight = { screen = Screen.FlightEdit(null) },
                     onOpenFlights = {
-                        tab = HomeTab.Flights
-                        screen = Screen.FlightList
+                        switchTab(HomeTab.Flights)
                     },
                     onOpenReflections = {
-                        tab = HomeTab.Reflections
-                        screen = Screen.ReflectionList
+                        switchTab(HomeTab.Reflections)
                     },
                     onOpenStats = {
-                        tab = HomeTab.Stats
-                        screen = Screen.Stats
+                        switchTab(HomeTab.Stats)
                     }
                 )
                 is Screen.FlightList -> FlightListScreen(
@@ -271,14 +333,12 @@ private fun AppRoot() {
                             )
                             scope.launch { snackbarHostState.showSnackbar("请填写本次起飞感受") }
                         } else {
-                            tab = HomeTab.Flights
-                            screen = Screen.FlightList
+                            switchTab(HomeTab.Flights)
                             scope.launch { snackbarHostState.showSnackbar("起飞记录已保存") }
                         }
                     },
                     onCancel = {
-                        tab = HomeTab.Flights
-                        screen = Screen.FlightList
+                        switchTab(HomeTab.Flights)
                     },
                     onMessage = { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
                 )
@@ -291,21 +351,18 @@ private fun AppRoot() {
                     onSave = { entry ->
                         val updated = upsertReflection(storage, reflections, entry)
                         reflections = updated
-                        tab = HomeTab.Reflections
-                        screen = Screen.ReflectionList
+                        switchTab(HomeTab.Reflections)
                         scope.launch { snackbarHostState.showSnackbar("感悟已保存") }
                     },
                     onDelete = { id ->
                         val updated = reflections.filterNot { it.id == id }
                         storage.saveReflections(updated)
                         reflections = updated
-                        tab = HomeTab.Reflections
-                        screen = Screen.ReflectionList
+                        switchTab(HomeTab.Reflections)
                         scope.launch { snackbarHostState.showSnackbar("已删除感悟") }
                     },
                     onCancel = {
-                        tab = HomeTab.Reflections
-                        screen = Screen.ReflectionList
+                        switchTab(HomeTab.Reflections)
                     },
                     onMessage = { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
                 )
@@ -315,13 +372,85 @@ private fun AppRoot() {
                     reflections = reflections,
                     isLoading = isLoading
                 )
+
+                is Screen.Ai -> AiScreen(
+                    settings = aiSettings,
+                    snapshot = aiSnapshot,
+                    messages = aiMessages,
+                    isSending = aiIsSending,
+                    onEnsureGreeting = ::ensureAiGreeting,
+                    onClearConversation = {
+                        aiMessages = emptyList()
+                        lastGreetingFingerprint = null
+                    },
+                    onOpenSettings = { switchTab(HomeTab.Settings) },
+                    onSend = { input ->
+                        if (!aiSettings.isComplete()) {
+                            scope.launch { snackbarHostState.showSnackbar("请先完成 AI 设置") }
+                        } else if (!aiIsSending) {
+                            val updatedMessages = aiMessages + AiChatMessage(AiChatRole.USER, input)
+                            aiMessages = updatedMessages
+                            scope.launch {
+                                aiIsSending = true
+                                val result = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        aiClient.send(
+                                            settings = aiSettings,
+                                            messages = updatedMessages,
+                                            snapshot = buildAiContextSnapshot(flights, reflections)
+                                        )
+                                    }
+                                }
+                                result.onSuccess { response ->
+                                    aiMessages = aiMessages + AiChatMessage(
+                                        role = AiChatRole.ASSISTANT,
+                                        content = response.text,
+                                        reasoningSummary = response.reasoningSummary
+                                    )
+                                }
+                                result.onFailure {
+                                    val message = it.message ?: "AI 回复失败"
+                                    aiMessages = aiMessages + AiChatMessage(AiChatRole.ASSISTANT, message)
+                                }
+                                result.exceptionOrNull()?.message?.let {
+                                    snackbarHostState.showSnackbar(it)
+                                }
+                                aiIsSending = false
+                            }
+                        }
+                    }
+                )
+
+                is Screen.Settings -> AiSettingsScreen(
+                    current = aiSettings,
+                    isTesting = aiIsTesting,
+                    onSave = { settings ->
+                        aiSettings = settings.normalized()
+                        storage.saveAiSettings(aiSettings)
+                        scope.launch { snackbarHostState.showSnackbar("AI 设置已保存") }
+                    },
+                    onTestConnection = { settings ->
+                        scope.launch {
+                            aiIsTesting = true
+                            val result = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    aiClient.testConnection(settings)
+                                }
+                            }
+                            result.getOrNull()?.let { snackbarHostState.showSnackbar(it) }
+                            result.exceptionOrNull()?.message?.let { snackbarHostState.showSnackbar(it) }
+                            aiIsTesting = false
+                        }
+                    }
+                )
             }
 
-            PullRefreshIndicator(
-                refreshing = isRefreshing,
-                state = refreshState,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
+                PullRefreshIndicator(
+                    refreshing = isRefreshing,
+                    state = refreshState,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
         }
     }
 }
@@ -1306,102 +1435,11 @@ private fun upsertReflection(
     return updated.sortedByDescending { it.createdAtMillis }
 }
 
-private fun formatDateTime(millis: Long): String {
+fun formatDateTime(millis: Long): String {
     val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime().format(formatter)
 }
 
 private fun millisToLocalDateTime(millis: Long): LocalDateTime {
     return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime()
-}
-
-private class LocalStorage(context: Context) {
-    private val prefs = context.getSharedPreferences("luma_store", Context.MODE_PRIVATE)
-
-    fun loadFlights(): List<FlightRecord> {
-        val raw = prefs.getString("flights", "[]") ?: "[]"
-        val array = JSONArray(raw)
-        val result = mutableListOf<FlightRecord>()
-        for (index in 0 until array.length()) {
-            val obj = array.getJSONObject(index)
-            result.add(
-                FlightRecord(
-                    id = obj.getLong("id"),
-                    durationMinutes = obj.getInt("durationMinutes"),
-                    dateTimeMillis = obj.getLong("dateTimeMillis"),
-                    attribute = obj.getString("attribute"),
-                    note = obj.optString("note", "")
-                )
-            )
-        }
-        return result
-    }
-
-    fun saveFlights(list: List<FlightRecord>) {
-        val array = JSONArray()
-        list.forEach { record ->
-            val obj = JSONObject()
-            obj.put("id", record.id)
-            obj.put("durationMinutes", record.durationMinutes)
-            obj.put("dateTimeMillis", record.dateTimeMillis)
-            obj.put("attribute", record.attribute)
-            obj.put("note", record.note)
-            array.put(obj)
-        }
-        prefs.edit().putString("flights", array.toString()).apply()
-    }
-
-    fun loadReflections(): List<ReflectionEntry> {
-        val raw = prefs.getString("reflections", "[]") ?: "[]"
-        val array = JSONArray(raw)
-        val result = mutableListOf<ReflectionEntry>()
-        for (index in 0 until array.length()) {
-            val obj = array.getJSONObject(index)
-            val tagsArray = obj.optJSONArray("moodTags") ?: JSONArray()
-            val tags = mutableListOf<String>()
-            for (i in 0 until tagsArray.length()) {
-                tags.add(tagsArray.getString(i))
-            }
-            result.add(
-                ReflectionEntry(
-                    id = obj.getLong("id"),
-                    content = obj.getString("content"),
-                    moodTags = tags,
-                    relatedFlightId = if (obj.isNull("relatedFlightId")) null else obj.getLong("relatedFlightId"),
-                    createdAtMillis = obj.getLong("createdAtMillis")
-                )
-            )
-        }
-        return result
-    }
-
-    fun saveReflections(list: List<ReflectionEntry>) {
-        val array = JSONArray()
-        list.forEach { entry ->
-            val obj = JSONObject()
-            obj.put("id", entry.id)
-            obj.put("content", entry.content)
-            obj.put("moodTags", JSONArray(entry.moodTags))
-            if (entry.relatedFlightId == null) {
-                obj.put("relatedFlightId", JSONObject.NULL)
-            } else {
-                obj.put("relatedFlightId", entry.relatedFlightId)
-            }
-            obj.put("createdAtMillis", entry.createdAtMillis)
-            array.put(obj)
-        }
-        prefs.edit().putString("reflections", array.toString()).apply()
-    }
-
-    fun nextFlightId(): Long {
-        val next = prefs.getLong("flight_next_id", 1L)
-        prefs.edit().putLong("flight_next_id", next + 1).apply()
-        return next
-    }
-
-    fun nextReflectionId(): Long {
-        val next = prefs.getLong("reflection_next_id", 1L)
-        prefs.edit().putLong("reflection_next_id", next + 1).apply()
-        return next
-    }
 }
