@@ -22,9 +22,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
@@ -36,9 +42,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -52,6 +57,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,11 +66,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.myjizhang.ui.theme.MyJizhangTheme
+import com.kyant.backdrop.BackdropEffectScope.blur
+import com.kyant.backdrop.BackdropEffectScope.lens
+import com.kyant.backdrop.BackdropEffectScope.vibrancy
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.layerBackdrop
+import com.kyant.backdrop.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -157,46 +170,72 @@ private fun AppRoot() {
 
     val showBottomBar = screen is Screen.Home || screen is Screen.FlightList || screen is Screen.ReflectionList || screen is Screen.Stats
 
+    val backdrop = rememberLayerBackdrop {
+        drawRect(MaterialTheme.colorScheme.background)
+        drawContent()
+    }
+
     Scaffold(
+        modifier = Modifier.layerBackdrop(backdrop),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar {
-                    NavigationBarItem(
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedCornerShape(28.dp) },
+                            effects = {
+                                vibrancy()
+                                blur(16.dp.toPx())
+                                lens(12.dp.toPx(), 24.dp.toPx())
+                            },
+                            onDrawSurface = { drawRect(Color.White.copy(alpha = 0.30f)) }
+                        )
+                        .fillMaxWidth()
+                        .height(66.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BottomBarItem(
+                        modifier = Modifier.weight(1f),
                         selected = tab == HomeTab.Home,
+                        label = "首页",
+                        icon = { Icon(Icons.Filled.Home, contentDescription = "首页") },
                         onClick = {
                             tab = HomeTab.Home
                             screen = Screen.Home
-                        },
-                        icon = { Text("🏠") },
-                        label = { Text("首页") }
+                        }
                     )
-                    NavigationBarItem(
+                    BottomBarItem(
+                        modifier = Modifier.weight(1f),
                         selected = tab == HomeTab.Flights,
+                        label = "起飞",
+                        icon = { Icon(Icons.Filled.List, contentDescription = "起飞") },
                         onClick = {
                             tab = HomeTab.Flights
                             screen = Screen.FlightList
-                        },
-                        icon = { Text("📝") },
-                        label = { Text("起飞") }
+                        }
                     )
-                    NavigationBarItem(
+                    BottomBarItem(
+                        modifier = Modifier.weight(1f),
                         selected = tab == HomeTab.Reflections,
+                        label = "感悟",
+                        icon = { Icon(Icons.Filled.Chat, contentDescription = "感悟") },
                         onClick = {
                             tab = HomeTab.Reflections
                             screen = Screen.ReflectionList
-                        },
-                        icon = { Text("💬") },
-                        label = { Text("感悟") }
+                        }
                     )
-                    NavigationBarItem(
+                    BottomBarItem(
+                        modifier = Modifier.weight(1f),
                         selected = tab == HomeTab.Stats,
+                        label = "统计",
+                        icon = { Icon(Icons.Filled.BarChart, contentDescription = "统计") },
                         onClick = {
                             tab = HomeTab.Stats
                             screen = Screen.Stats
-                        },
-                        icon = { Text("📊") },
-                        label = { Text("统计") }
+                        }
                     )
                 }
             }
@@ -323,6 +362,38 @@ private fun AppRoot() {
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
+    }
+}
+
+@Composable
+private fun BottomBarItem(
+    modifier: Modifier = Modifier,
+    selected: Boolean,
+    label: String,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
+    val selectedColor = MaterialTheme.colorScheme.primary
+    val unselectedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides if (selected) selectedColor else unselectedColor
+        ) {
+            icon()
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) selectedColor else unselectedColor
+        )
     }
 }
 
