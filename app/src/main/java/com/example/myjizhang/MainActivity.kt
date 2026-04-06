@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,12 +73,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.myjizhang.ui.theme.MyJizhangTheme
-import com.kyant.backdrop.BackdropEffectScope.blur
-import com.kyant.backdrop.BackdropEffectScope.lens
-import com.kyant.backdrop.BackdropEffectScope.vibrancy
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.layerBackdrop
-import com.kyant.backdrop.rememberLayerBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -170,10 +170,7 @@ private fun AppRoot() {
 
     val showBottomBar = screen is Screen.Home || screen is Screen.FlightList || screen is Screen.ReflectionList || screen is Screen.Stats
 
-    val backdrop = rememberLayerBackdrop {
-        drawRect(MaterialTheme.colorScheme.background)
-        drawContent()
-    }
+    val backdrop = rememberLayerBackdrop()
 
     Scaffold(
         modifier = Modifier.layerBackdrop(backdrop),
@@ -187,9 +184,12 @@ private fun AppRoot() {
                             backdrop = backdrop,
                             shape = { RoundedCornerShape(28.dp) },
                             effects = {
-                                vibrancy()
                                 blur(16.dp.toPx())
-                                lens(12.dp.toPx(), 24.dp.toPx())
+                                lens(
+                                    refractionHeight = 12.dp.toPx(),
+                                    refractionAmount = 24.dp.toPx(),
+                                    depthEffect = true
+                                )
                             },
                             onDrawSurface = { drawRect(Color.White.copy(alpha = 0.30f)) }
                         )
